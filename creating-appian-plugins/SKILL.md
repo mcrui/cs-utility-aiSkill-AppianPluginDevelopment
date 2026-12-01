@@ -136,6 +136,8 @@ Function categories can come from **either** a `<function-category>` element in 
 | Choosing the release version from git history alone | AppMarket rejects a version not higher than the one already published, and the repo may not record it (e.g. repo at 1.3.0, AppMarket at 1.3.1). Ask for or check the current AppMarket version first; a new feature is a minor bump above it |
 | Editing CRLF files (descriptor, `.gradle`, XML) with Git Bash `sed -i` on Windows | Line endings are silently rewritten to LF and `spotlessXmlCheck` fails the build. Use an editor/Edit tool that preserves endings, and check with `file <path>` |
 | Treating Spotless `Cannot add a configuration with name 'spotless-…'` as a code problem | It is a stale Gradle daemon. Run `./gradlew --stop`, then rebuild |
+| Opening an MR on an internal plug-in repo whose `build.gradle` lacks a task the shared pipeline calls | `Task 'checkstyleMain' not found in root project` in CI. The job runs only on MR pipelines, so the branch looked green. See **Step 5** |
+| `git show <rev>:<path>` (or any `rev:path` argument) in Git Bash on Windows | MSYS path conversion mangles it (`dev\master;.gitlab-ci.yml`: unknown revision). Prefix the command with `MSYS_NO_PATHCONV=1` |
 | Adding or removing a smart service parameter after first deploy | `IncompatibleSmartServiceRegistrationException` — Appian permanently pins parameter count to `<package>.<key>` at first deploy. A version bump does not lift this. Register a **new key** instead. |
 
 ## Verifying without a server
@@ -176,7 +178,44 @@ function.zipfilesize.description=Returns the compressed size in bytes.
 function.zipfilesize.param.documentId.description=The document to measure.
 ```
 
-## Step 5: Retro at the end of every plug-in build
+## Step 5: Delivering to Appian's internal plug-in repos (GitLab)
+
+Internal plug-ins live in two GitLab groups. Work branches are pushed to `appian/dev/<repo>`, and the
+merge request targets `appian/prod/<repo>`. The `.gitlab-ci.yml` includes the shared pipeline from
+`appian/prod/connected-system-plugins-infrastructure` (`plugin-repo-release-pipeline/*.yml`, ref
+`stable`). That pipeline calls fixed Gradle task names, so **`build.gradle` must define every one of
+them**. Nothing checks this until a job runs.
+
+| CI job | When it runs | Runs | `build.gradle` needs |
+|---|---|---|---|
+| Lint dev | MR | `python3 /scripts/lint_version.py` | a version bump in `appian-plugin.xml` |
+| Build dev | MR | `gw build` | — |
+| Test dev | MR | `gw test`; collects `build/jacoco/jacoco.xml` | `jacoco` plugin with the XML report on |
+| Run Check Style | MR | `gw checkstyleMain checkstyleTest --continue` | `checkstyle` plugin and a config |
+| SonarQube dev | MR | `gw sonarqube` | `org.sonarqube` plugin |
+| Coverage | prod default branch | `gw jacocoTestCoverageVerification` | `jacoco` plugin |
+| Publish | prod default branch | `gw publish -PrequiresI18n` | `maven-publish` set up |
+
+(Read from the `stable` templates in 2026-12. Read the templates again if a job name is
+unfamiliar.)
+
+- **Jobs marked MR run only in merge-request pipelines** (`rules: if: $CI_MERGE_REQUEST_IID`).
+  Pushing a branch shows a green or empty pipeline, and a missing task first shows up after the MR is
+  open. Run each `gw` command above locally with `./gradlew` before opening the MR.
+- **Older repos may predate jobs that were added later.** For example, `ps-plugin-LogReader` had
+  Spotless but no Checkstyle on any branch. Add the missing plug-in instead of turning the job off:
+  `references/build.gradle` has a Checkstyle and JaCoCo setup that reports warnings without failing
+  on the existing code. Say in the MR that the build setup changed, because the plug-in team owns
+  it.
+- **The CI image must match the Java target.** `voltron:stable` is Java 8 and `voltron17:stable` is
+  Java 17. Moving a plug-in to the Java 17 SDK means changing `image:` in `.gitlab-ci.yml` too.
+- **Base the work branch on the MR's target branch.** Maintenance lines such as `v3.0.0` may exist
+  only in prod. A branch someone else created in dev can start from dev `master` instead. Check
+  `git merge-base --is-ancestor origin/<target> <branch>` before pushing. If the branch has the
+  wrong base and no commits of its own, reset it onto `origin/<target>`, cherry-pick your work, and
+  push with `--force-with-lease=<branch>:<old-sha>` so nobody's commits can be overwritten.
+
+## Step 6: Retro at the end of every plug-in build
 
 When a plug-in build finishes — and again after code review feedback comes back — run a short retro
 with the user before closing out:

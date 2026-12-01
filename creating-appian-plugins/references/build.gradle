@@ -30,6 +30,15 @@
 
 plugins {
   id 'java'
+  // The shared internal GitLab pipeline calls checkstyleMain/checkstyleTest,
+  // jacocoTestCoverageVerification and reads build/jacoco/jacoco.xml. If these
+  // plugins are missing, those jobs fail with "Task '...' not found".
+  // See SKILL.md Step 5.
+  id 'checkstyle'
+  id 'jacoco'
+  // The SonarQube dev job runs `gw sonarqube`. For internal repos, add the
+  // org.sonarqube plugin at the version the plug-in team uses:
+  // id 'org.sonarqube' version '<team version>'
 }
 
 group = 'com.yourco.appian.plugins'
@@ -154,7 +163,34 @@ tasks.named('jar', Jar) {
   }
 }
 
-tasks.named('test', Test) { useJUnitPlatform() }
+tasks.named('test', Test) {
+  useJUnitPlatform()
+  finalizedBy 'jacocoTestReport'
+}
+
+// CI collects build/jacoco/jacoco.xml (the test job's artifact path).
+// Gradle's default is build/reports/jacoco/test/jacocoTestReport.xml, so set
+// the path explicitly.
+tasks.named('jacocoTestReport', JacocoReport) {
+  dependsOn 'test'
+  reports {
+    xml.required = true
+    xml.outputLocation = layout.buildDirectory.file('jacoco/jacoco.xml')
+    html.required = true
+  }
+}
+
+// Uses the Google rules bundled inside the Checkstyle jar, so no config file is
+// needed. They report warnings only, so existing code with a different style
+// (e.g. an Eclipse/Spotless format) does not fail the build, and CI still gets
+// build/reports/checkstyle/{main,test}.html. If the team has its own rules,
+// put them in config/checkstyle/checkstyle.xml and remove the `config` line.
+// Tested on Gradle 7.3.3 + Checkstyle 10.12.5 (ps-plugin-LogReader, 2026-12).
+checkstyle {
+  toolVersion = '10.12.5'
+  config = resources.text.fromArchiveEntry(
+      configurations.checkstyle.filter { it.name.startsWith('checkstyle-') }, 'google_checks.xml')
+}
 
 // ---------------------------------------------------------------------------
 // Guard rails. You cannot deploy to Appian from here, so check mechanically
