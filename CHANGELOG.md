@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 — 2026-12-07
+
+### Added
+
+- **Standard local environment** (`SKILL.md` Step 0): Temurin 17 at `~/.jdks/temurin-17`, set per
+  process, never as the system `JAVA_HOME`.
+- `scripts/ensure-jdk17.sh`: installs that JDK from the Adoptium API with SHA-256 verification.
+- `scripts/plugin-ci-check.sh`: runs the internal pipeline's `build`, Checkstyle and
+  `sonarqube --dry-run` locally on JDK 17, printing the Java version used as evidence.
+  Verified on `ps-plugin-LogReader` (Gradle 7.3.3, Spotless 8.0.0).
+- CI lessons from `ps-plugin-LogReader`: the `.sonarqube` template runs on a Java 11 image
+  (override snippet), the SonarQube server needs `org.sonarqube` 5.0+ for JRE auto-provisioning,
+  and which errors are CI platform problems to escalate rather than fix in the repo.
+- Common mistakes: misreading the Spotless "compatible with Java 17 / needed Java 11" error as a
+  Spotless version problem; running Gradle 7.x on JDK 20+.
+
+### Changed
+
+- `references/build.gradle`: concrete `org.sonarqube` version and the `dependsOn` it needs.
+
 ## 1.1.0 — 2026-08-27
 
 ### Added

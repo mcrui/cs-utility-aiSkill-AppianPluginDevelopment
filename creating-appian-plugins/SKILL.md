@@ -1,6 +1,6 @@
 ---
 name: creating-appian-plugins
-description: Use when building, scaffolding, or setting up the build for an Appian plug-in — smart services, expression functions, connected systems, integrations, custom data types, servlets, or SAIL component plug-ins — including appian-plugin.xml descriptors, the Appian Plug-in SDK, Gradle setup, and META-INF/lib packaging.
+description: Use when building, scaffolding, or setting up the build for an Appian plug-in — smart services, expression functions, connected systems, integrations, custom data types, servlets, or SAIL component plug-ins — including appian-plugin.xml descriptors, the Appian Plug-in SDK, Gradle setup, META-INF/lib packaging, the local JDK 17 build environment, and fixing plug-in CI pipeline failures (Java version, Spotless, Checkstyle, SonarQube).
 ---
 
 # Creating Appian Plug-ins
@@ -8,6 +8,51 @@ description: Use when building, scaffolding, or setting up the build for an Appi
 Appian plug-ins are OSGi bundles. Most are a **JAR** with `appian-plugin.xml` at its root. SAIL UI components are a **different artifact entirely**. Getting the packaging contract wrong produces a JAR that builds cleanly, deploys silently, and does nothing.
 
 The official Appian docs describe an **Eclipse click-through workflow**, not a command-line build. There is no authoritative Gradle recipe published. `references/build.gradle` in this skill is a working one — start from it rather than deriving your own.
+
+## Step 0: The standard local environment
+
+Build and check every plug-in on **Eclipse Temurin 17 at `~/.jdks/temurin-17`**. Two scripts in
+this skill set it up and use it; any agent on any machine can recreate the environment by running
+them, with no admin rights and no installer.
+
+| Script | Does |
+|---|---|
+| `scripts/ensure-jdk17.sh` | Downloads Temurin 17 from the Adoptium API into `~/.jdks/temurin-17` if missing, verifies its SHA-256, prints the path. Idempotent. |
+| `scripts/plugin-ci-check.sh [repo]` | Runs what the internal GitLab pipeline runs (`build`, `checkstyleMain checkstyleTest`, `sonarqube --dry-run`) on that JDK, prints `java -version` and Gradle's `JVM:` line first, ends with a PASS/FAIL summary. |
+
+Run `plugin-ci-check.sh` before opening or updating a merge request. Its first lines (`java -version`
+and `JVM: 17.x`) are the evidence to show a reviewer that the build ran on Java 17: `JVM:` is the
+JVM Gradle itself ran on, which is what plug-ins like Spotless load into.
+
+**Why 17 and not the machine's default JDK:**
+
+- The Appian SDK (26.x) is Java 17 bytecode, and the CI image `voltron17` is Java 17.
+- **Gradle 7.3.x, which older plug-in repos pin in `gradle-wrapper.properties`, only runs on Java 8–17.** On
+  JDK 20 or 25 it fails before any task runs. A machine whose `JAVA_HOME` is a newer JDK cannot
+  build those repos at all.
+- **Spotless 8.x and later need Gradle to run on Java 17+.** On Java 11 the build fails while
+  configuring the project (see Common mistakes for the error text).
+
+**Do not change the system `JAVA_HOME` or `PATH`.** Other tools on the machine depend on them. Set
+JDK 17 for one process only — the scripts do this themselves. By hand:
+
+```bash
+# Git Bash (also what Claude Code's "!" prompt runs, even on Windows)
+export JAVA_HOME="$HOME/.jdks/temurin-17" PATH="$HOME/.jdks/temurin-17/bin:$PATH"
+```
+```powershell
+# PowerShell, current window only
+$env:JAVA_HOME="$HOME\.jdks\temurin-17"; $env:Path="$env:JAVA_HOME\bin;$env:Path"
+```
+
+New plug-ins started from `references/build.gradle` (Gradle 9 + a Java 17 toolchain) build on any
+`JAVA_HOME`, because Gradle fetches JDK 17 for compilation itself. The fixed JDK 17 matters most for
+older repos that pin Gradle 7.x and set `sourceCompatibility` instead of a toolchain.
+
+To mirror CI exactly, run the image: `docker run --rm -v "$PWD:/w" -w /w
+registry.gitlab.appian-stratus.com/appian/prod/connected-system-plugins-infrastructure/voltron17:stable
+./gradlew build` (needs `docker login registry.gitlab.appian-stratus.com`). Its base is
+`eclipse-temurin:17-jdk`, the same JDK the scripts install.
 
 ## Step 1: Confirm the SDK exists before anything else
 
@@ -138,6 +183,8 @@ Function categories can come from **either** a `<function-category>` element in 
 | Treating Spotless `Cannot add a configuration with name 'spotless-…'` as a code problem | It is a stale Gradle daemon. Run `./gradlew --stop`, then rebuild |
 | Opening an MR on an internal plug-in repo whose `build.gradle` lacks a task the shared pipeline calls | `Task 'checkstyleMain' not found in root project` in CI. The job runs only on MR pipelines, so the branch looked green. See **Step 5** |
 | `git show <rev>:<path>` (or any `rev:path` argument) in Git Bash on Windows | MSYS path conversion mangles it (`dev\master;.gitlab-ci.yml`: unknown revision). Prefix the command with `MSYS_NO_PATHCONV=1` |
+| Reading `No matching variant of com.diffplug.spotless:spotless-plugin-gradle:8.0.0 ... compatible with Java 17 and the consumer needed ... Java 11` as "downgrade Spotless" | It means **Gradle ran on Java 11**. The `org.gradle.plugin.api-version '7.3.3'` in the same message is the *Gradle* version, not a Spotless version (there is no Spotless 7.3.3; the last Java 11 release is 7.2.1). Downgrading does not help a Java 17 SDK plug-in anyway: the 26.x SDK is Java 17 bytecode, so compilation fails on 11 next. Run Gradle on JDK 17 (Step 0) |
+| Building a Gradle 7.x repo with `JAVA_HOME` on JDK 20+ | Gradle fails before running any task. Use the Step 0 JDK 17, not a newer one |
 | Adding or removing a smart service parameter after first deploy | `IncompatibleSmartServiceRegistrationException` — Appian permanently pins parameter count to `<package>.<key>` at first deploy. A version bump does not lift this. Register a **new key** instead. |
 
 ## Verifying without a server
@@ -192,7 +239,7 @@ them**. Nothing checks this until a job runs.
 | Build dev | MR | `gw build` | — |
 | Test dev | MR | `gw test`; collects `build/jacoco/jacoco.xml` | `jacoco` plugin with the XML report on |
 | Run Check Style | MR | `gw checkstyleMain checkstyleTest --continue` | `checkstyle` plugin and a config |
-| SonarQube dev | MR | `gw sonarqube` | `org.sonarqube` plugin |
+| SonarQube dev | MR | `gw sonarqube` | `org.sonarqube` plugin **5.0+** (see below) |
 | Coverage | prod default branch | `gw jacocoTestCoverageVerification` | `jacoco` plugin |
 | Publish | prod default branch | `gw publish -PrequiresI18n` | `maven-publish` set up |
 
@@ -201,7 +248,8 @@ unfamiliar.)
 
 - **Jobs marked MR run only in merge-request pipelines** (`rules: if: $CI_MERGE_REQUEST_IID`).
   Pushing a branch shows a green or empty pipeline, and a missing task first shows up after the MR is
-  open. Run each `gw` command above locally with `./gradlew` before opening the MR.
+  open. Run `scripts/plugin-ci-check.sh` (Step 0) before opening the MR; it runs these commands on
+  JDK 17.
 - **Older repos may predate jobs that were added later.** For example, `ps-plugin-LogReader` had
   Spotless but no Checkstyle on any branch. Add the missing plug-in instead of turning the job off:
   `references/build.gradle` has a Checkstyle and JaCoCo setup that reports warnings without failing
@@ -209,6 +257,30 @@ unfamiliar.)
   it.
 - **The CI image must match the Java target.** `voltron:stable` is Java 8 and `voltron17:stable` is
   Java 17. Moving a plug-in to the Java 17 SDK means changing `image:` in `.gitlab-ci.yml` too.
+- **The SonarQube jobs ignore that `image:`.** The shared `.sonarqube` template sets its own
+  `sonarsource/sonar-scanner-cli:4.6`, which is **Java 11**, so a repo on Spotless 8 fails there
+  even though every other job passes. Until the template is updated, override it at the end of the
+  repo's `.gitlab-ci.yml` (a local definition overrides the included one; `extends` resolves after
+  the merge):
+
+  ```yaml
+  .sonarqube:
+    image: registry.gitlab.appian-stratus.com/appian/prod/connected-system-plugins-infrastructure/voltron17:stable
+    before_script:
+      - source /scripts/pipeline_functions.sh
+  ```
+- **The SonarQube server rejects scanners on Java 17 or older** (`Java 17 is not supported. Please
+  upgrade to Java 21 or newer, or use JRE auto-provisioning`). `org.sonarqube` 3.x cannot
+  auto-provision; 5.0+ downloads the JRE the server asks for. `7.6.0.18749` works on Gradle 7.3.3.
+  From 5.0 the task no longer has to compile first, and CI calls `gw sonarqube` alone, so add
+  `tasks.named('sonarqube') { dependsOn 'classes', 'testClasses' }`. Keep the task name
+  `sonarqube` — it is deprecated in favour of `sonar` but still registered, and the template calls it.
+- **Some failures belong to the CI platform, not the repo.** Stop changing the repo and raise them
+  with the CI team when you see: `Not authorized. Please check the user token in the property
+  'sonar.token'` (the shared scanner credentials, written by `pipeline_functions.sh`), or
+  `AccessDeniedException ... ssm:GetParameter` while sourcing `pipeline_functions.sh` (the
+  project's AWS role). The second is printed while the script is sourced, so it can show up in any
+  job; on its own it did not fail the SonarQube job, which does not download from Artifactory.
 - **Base the work branch on the MR's target branch.** Maintenance lines such as `v3.0.0` may exist
   only in prod. A branch someone else created in dev can start from dev `master` instead. Check
   `git merge-base --is-ancestor origin/<target> <branch>` before pushing. If the branch has the

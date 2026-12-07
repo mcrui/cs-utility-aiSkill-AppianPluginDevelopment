@@ -36,9 +36,12 @@ plugins {
   // See SKILL.md Step 5.
   id 'checkstyle'
   id 'jacoco'
-  // The SonarQube dev job runs `gw sonarqube`. For internal repos, add the
-  // org.sonarqube plugin at the version the plug-in team uses:
-  // id 'org.sonarqube' version '<team version>'
+  // The SonarQube dev job runs `gw sonarqube`. Use 5.0 or later: the SonarQube
+  // server rejects scanners on Java 17 or older unless the plugin can
+  // auto-provision a JRE, which 3.x cannot. 7.6.0.18749 is tested on Gradle
+  // 7.3.3 (ps-plugin-LogReader, 2026-12). Also uncomment the
+  // tasks.named('sonarqube') block below. See SKILL.md Step 5.
+  // id 'org.sonarqube' version '7.6.0.18749'
 }
 
 group = 'com.yourco.appian.plugins'
@@ -167,6 +170,14 @@ tasks.named('test', Test) {
   useJUnitPlatform()
   finalizedBy 'jacocoTestReport'
 }
+
+// With org.sonarqube 5.0+ the sonarqube task no longer has to compile first,
+// and CI runs `gw sonarqube` on its own, so depend on compilation explicitly.
+// The task is still named sonarqube (deprecated for sonar); the CI template
+// calls that name.
+// tasks.named('sonarqube') {
+//   dependsOn 'classes', 'testClasses'
+// }
 
 // CI collects build/jacoco/jacoco.xml (the test job's artifact path).
 // Gradle's default is build/reports/jacoco/test/jacocoTestReport.xml, so set

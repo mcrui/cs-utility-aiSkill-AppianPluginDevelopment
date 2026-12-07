@@ -20,7 +20,22 @@ creating-appian-plugins/
     module-reference.md           every appian-plugin.xml module element
     java-patterns.md              working code per module type
     component-plugins.md          the ZIP artifact (a different system)
+  scripts/
+    ensure-jdk17.sh               installs Temurin 17 to ~/.jdks/temurin-17 (no admin, checksum-verified)
+    plugin-ci-check.sh            runs the internal GitLab pipeline's Gradle commands locally on JDK 17
 ```
+
+## Local environment
+
+Every plug-in is built and checked on Temurin 17 at `~/.jdks/temurin-17`. To set up a new machine,
+or to check that one is ready, run from Git Bash:
+
+```bash
+creating-appian-plugins/scripts/ensure-jdk17.sh                    # install if missing, print path
+creating-appian-plugins/scripts/plugin-ci-check.sh <plug-in repo>  # build, Checkstyle, Sonar dry run
+```
+
+The system `JAVA_HOME` and `PATH` are not changed. See `SKILL.md` Step 0 for why JDK 17.
 
 ## Installation
 
