@@ -18,11 +18,17 @@ them, with no admin rights and no installer.
 | Script | Does |
 |---|---|
 | `scripts/ensure-jdk17.sh` | Downloads Temurin 17 from the Adoptium API into `~/.jdks/temurin-17` if missing, verifies its SHA-256, prints the path. Idempotent. |
-| `scripts/plugin-ci-check.sh [repo]` | Runs what the internal GitLab pipeline runs (`build`, `checkstyleMain checkstyleTest`, `sonarqube --dry-run`) on that JDK, prints `java -version` and Gradle's `JVM:` line first, ends with a PASS/FAIL summary. |
+| `scripts/plugin-ci-check.sh [repo]` | Runs what the internal GitLab pipeline runs (`build`, `checkstyleMain checkstyleTest`, `sonarqube --dry-run`) on that JDK, prints `java -version` and Gradle's JVM lines first, checks the `org.sonarqube` plug-in is 5.0+, ends with a PASS/FAIL summary. |
 
 Run `plugin-ci-check.sh` before opening or updating a merge request. Its first lines (`java -version`
-and `JVM: 17.x`) are the evidence to show a reviewer that the build ran on Java 17: `JVM:` is the
-JVM Gradle itself ran on, which is what plug-ins like Spotless load into.
+and Gradle's JVM line) are the evidence to show a reviewer that the build ran on Java 17. Gradle 7.x
+prints it as `JVM: 17.x`; Gradle 8 and later print `Launcher JVM: 17.x` and `Daemon JVM:` instead.
+That line is the JVM Gradle itself ran on, which is what plug-ins like Spotless load into.
+
+**What the script cannot prove.** `sonarqube --dry-run` only shows the task exists: it does not
+scan or contact the server. The script also checks the declared `org.sonarqube` version, because a
+3.x plug-in passes the dry run and still fails in CI. The Lint, CVE, licence, Plugin Review and
+Publish jobs are not run locally at all.
 
 **Why 17 and not the machine's default JDK:**
 
@@ -241,9 +247,9 @@ them**. Nothing checks this until a job runs.
 | Run Check Style | MR | `gw checkstyleMain checkstyleTest --continue` | `checkstyle` plugin and a config |
 | SonarQube dev | MR | `gw sonarqube` | `org.sonarqube` plugin **5.0+** (see below) |
 | Coverage | prod default branch | `gw jacocoTestCoverageVerification` | `jacoco` plugin |
-| Publish | prod default branch | `gw publish -PrequiresI18n` | `maven-publish` set up |
+| Publish | prod default branch, **manual** | `gw manualPublish -PrequiresI18n` | a `manualPublish` task (see below) |
 
-(Read from the `stable` templates in 2026-12. Read the templates again if a job name is
+(Read from the `stable` templates, commit `2333939`, in 2026-12. Read the templates again if a job name is
 unfamiliar.)
 
 - **Jobs marked MR run only in merge-request pipelines** (`rules: if: $CI_MERGE_REQUEST_IID`).
@@ -259,7 +265,8 @@ unfamiliar.)
   Java 17. Moving a plug-in to the Java 17 SDK means changing `image:` in `.gitlab-ci.yml` too.
 - **The SonarQube jobs ignore that `image:`.** The shared `.sonarqube` template sets its own
   `sonarsource/sonar-scanner-cli:4.6`, which is **Java 11**, so a repo on Spotless 8 fails there
-  even though every other job passes. Until the template is updated, override it at the end of the
+  even though every other job passes. So does any repo whose `gradle/gradle-daemon-jvm.properties`
+  asks for Java 17 (Gradle 8.8+ daemon JVM criteria). Until the template is updated, override it at the end of the
   repo's `.gitlab-ci.yml` (a local definition overrides the included one; `extends` resolves after
   the merge):
 
@@ -275,6 +282,13 @@ unfamiliar.)
   From 5.0 the task no longer has to compile first, and CI calls `gw sonarqube` alone, so add
   `tasks.named('sonarqube') { dependsOn 'classes', 'testClasses' }`. Keep the task name
   `sonarqube` — it is deprecated in favour of `sonar` but still registered, and the template calls it.
+- **Publish is a manual job and calls `manualPublish`, not `publish`.** It runs only on the prod
+  default branch or a `*-maint` branch, and only when someone starts it, so a missing task never
+  turns a pipeline red. `pipeline_functions.sh` writes the Artifactory credentials into
+  `$GRADLE_USER_HOME/gradle.properties` as `appianArtifactsUsername` and `appianArtifactsApiKey`.
+  The templates do not name the Artifactory repository URL. Get it from the plug-in team or a repo
+  that already publishes; do not guess it. (The `.artifactory` template, which runs
+  `gw publish -PrequiresI18n`, exists but no job extends it.)
 - **Some failures belong to the CI platform, not the repo.** Stop changing the repo and raise them
   with the CI team when you see: `Not authorized. Please check the user token in the property
   'sonar.token'` (the shared scanner credentials, written by `pipeline_functions.sh`), or

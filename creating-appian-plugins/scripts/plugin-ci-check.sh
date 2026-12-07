@@ -42,11 +42,29 @@ run() {
 
 echo "=== Environment (show this as evidence of the Java version used)"
 java -version 2>&1
-./gradlew --no-daemon --version | grep -E '^(Gradle|JVM)'
+# Gradle 7.x prints "JVM:"; 8.x+ prints "Launcher JVM:" and "Daemon JVM:" instead. Match all.
+./gradlew --no-daemon --version | grep -E '^Gradle |JVM:'
 
 run "Build dev"       build
 run "Run Check Style" checkstyleMain checkstyleTest --continue
-run "SonarQube dev"   sonarqube --dry-run
+
+# --dry-run only proves the sonarqube task exists; it does not scan. The real job also needs the
+# org.sonarqube plugin at 5.0+, because the server rejects scanners on Java 17 or older and only
+# 5.0+ can download the JRE it asks for. Check the declared version so a 3.x plugin cannot pass.
+sonar_version() {
+  grep -hoE "org\.sonarqube['\"]?\)? +version +['\"]?\(?['\"]?[0-9][0-9.]*" \
+    build.gradle build.gradle.kts settings.gradle settings.gradle.kts 2>/dev/null \
+    | grep -oE '[0-9][0-9.]*$' | head -1
+}
+run "SonarQube dev (task exists; scan not run)" sonarqube --dry-run
+sv="$(sonar_version)"
+if [ -z "$sv" ]; then
+  results+=("FAIL  SonarQube plugin version: org.sonarqube not declared with a version in build.gradle")
+elif [ "${sv%%.*}" -lt 5 ]; then
+  results+=("FAIL  SonarQube plugin version: $sv is too old; the server rejects scanners on Java <=17 and only 5.0+ auto-provisions a JRE (use 7.6.0.18749)")
+else
+  results+=("PASS  SonarQube plugin version: $sv")
+fi
 
 echo
 echo "=== Summary ($(pwd))"
